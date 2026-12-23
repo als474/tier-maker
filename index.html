@@ -1,0 +1,1136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tier表メーカー</title>
+
+    <!-- Discord Embed / Open Graph (OGP) メタタグ -->
+    <meta property="og:title" content="Tier表メーカー | スマホ対応・Discord埋め込み対応">
+    <meta property="og:description" content="スマホで直感的に使えるTier表メーカー。段のドラッグ並び替え、自動グラデーション、アイテムサイズ変更、高画質PNG保存に対応！">
+    <meta property="og:type" content="website">
+    <meta name="theme-color" content="#5865F2">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- html2canvas (画像保存用) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <!-- Google Fonts: Noto Sans JP -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --item-w: 80px;
+            --item-h: 80px;
+            --discord-bg: #313338;
+            --discord-darker: #1e1f22;
+        }
+
+        html, body {
+            overflow-x: hidden;
+        }
+
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: var(--discord-bg);
+            color: #dbdee1;
+            overscroll-behavior-y: contain;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* 選択中のアイテムのハイライト */
+        .item-selected {
+            outline: 3px solid #5865F2;
+            outline-offset: 2px;
+            transform: scale(1.05);
+            box-shadow: 0 0 14px rgba(88, 101, 242, 0.8);
+            z-index: 20;
+        }
+
+        /* ドラッグ中のゴースト要素 */
+        .drag-ghost {
+            position: fixed;
+            pointer-events: none;
+            z-index: 9999;
+            opacity: 0.9;
+            transform: scale(1.08) translate(-50%, -50%);
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+        }
+
+        /* 段（Tier）ドラッグ中のゴースト */
+        .tier-drag-ghost {
+            position: fixed;
+            pointer-events: none;
+            z-index: 9999;
+            opacity: 0.92;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7);
+            outline: 2px solid #5865F2;
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        /* ドロップターゲットのハイライト */
+        .drop-target-active {
+            background-color: rgba(88, 101, 242, 0.2) !important;
+            box-shadow: inset 0 0 0 2px #5865F2;
+        }
+
+        /* 段の並び替え時の挿入インジケーター */
+        .tier-drop-before {
+            border-top: 3px solid #5865F2 !important;
+        }
+        .tier-drop-after {
+            border-bottom: 3px solid #5865F2 !important;
+        }
+
+        /* スクロールバーのカスタマイズ */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: var(--discord-darker);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4e5058;
+            border-radius: 3px;
+        }
+
+        /* アイテムの動的サイズ（幅 m × 高さ n） */
+        .tier-item {
+            width: var(--item-w);
+            height: var(--item-h);
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            flex-shrink: 0;
+        }
+
+        .tier-row-min-h {
+            min-height: calc(var(--item-h) + 12px);
+        }
+
+        .tier-drag-handle {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        /* テキストアイテムの自動折り返し */
+        .text-item-content {
+            word-break: break-word;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            line-height: 1.15;
+            font-size: clamp(9px, calc(min(var(--item-w), var(--item-h)) * 0.17), 16px);
+        }
+
+        /* 常時表示の削除（×）ボタン */
+        .delete-badge {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            width: 20px;
+            height: 20px;
+            border-radius: 9999px;
+            background-color: rgba(218, 55, 60, 0.92);
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 900;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 15;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            cursor: pointer;
+            transition: transform 0.1s, background-color 0.1s;
+        }
+        .delete-badge:hover {
+            background-color: #ef4444;
+            transform: scale(1.1);
+        }
+        .delete-badge:active {
+            transform: scale(0.92);
+        }
+
+        /* 画像保存（キャプチャ）時に編集UI・×ボタン・ハンドルを隠す */
+        .capturing .exclude-capture {
+            display: none !important;
+        }
+
+        /* トグルスイッチ */
+        .toggle-checkbox:checked {
+            right: 0;
+            border-color: #5865F2;
+        }
+        .toggle-checkbox:checked + .toggle-label {
+            background-color: #5865F2;
+        }
+
+        /* モーダルアニメーション */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.96); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        .modal-animate {
+            animation: fadeIn 0.15s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col pb-20">
+
+    <!-- ヘッダー（Discord風ダーク） -->
+    <header class="bg-[#2b2d31] border-b border-[#3f4147] sticky top-0 z-40 px-3 py-2.5 shadow-md">
+        <div class="max-w-4xl mx-auto flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+                <h1 class="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-1.5 truncate">
+                    <span class="bg-gradient-to-r from-[#ff7f7f] via-[#ffbf7f] to-[#5865F2] text-transparent bg-clip-text">Tier表</span>メーカー
+                </h1>
+                <span class="hidden sm:inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#5865F2]/20 text-[#949cf7] border border-[#5865F2]/40">
+                    Discord埋め込み対応
+                </span>
+            </div>
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button id="btn-reset" class="px-2.5 sm:px-3 py-1.5 bg-[#383a40] hover:bg-[#404249] active:bg-[#4e5058] text-[#dbdee1] text-xs font-bold rounded-lg border border-[#4e5058] transition">
+                    リセット
+                </button>
+                <button id="btn-save" class="px-2.5 sm:px-3.5 py-1.5 bg-[#5865F2] hover:bg-[#4752C4] active:bg-[#3c45a5] text-white text-xs font-bold rounded-lg shadow transition flex items-center gap-1">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    <span>PNG保存</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 選択モード通知バー（アイテム選択時のみ表示） -->
+    <div id="selection-bar" class="hidden sticky top-[52px] z-30 bg-[#5865F2]/95 border-b border-[#808aff] px-3 py-2 text-center shadow-lg backdrop-blur">
+        <div class="max-w-4xl mx-auto flex items-center justify-between text-xs sm:text-sm font-medium text-white">
+            <span>配置したい段（Tier）をタップしてください</span>
+            <button id="btn-cancel-select" class="px-2.5 py-1 bg-black/25 hover:bg-black/40 text-white rounded-md font-bold ml-2 shrink-0 text-xs">
+                選択解除
+            </button>
+        </div>
+    </div>
+
+    <!-- メインコンテンツ -->
+    <main class="flex-1 w-full max-w-4xl mx-auto px-2 sm:px-4 py-3 space-y-3">
+
+        <!-- コントロールバー：段の移動モード・自動グラデ・アイテムサイズ -->
+        <section class="bg-[#2b2d31] border border-[#3f4147] rounded-xl p-2.5 sm:p-3 shadow flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <!-- 段の移動モード切替 -->
+                <button id="btn-tier-move-mode" class="px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center gap-1.5 bg-[#383a40] hover:bg-[#404249] text-[#dbdee1] border-[#4e5058]">
+                    <span class="text-sm leading-none">☰</span>
+                    <span>段の移動モード: OFF</span>
+                </button>
+
+                <!-- 自動グラデーション設定 -->
+                <div class="flex items-center gap-2">
+                    <label for="toggle-auto-gradient" class="flex items-center gap-2 cursor-pointer select-none text-xs font-bold text-[#dbdee1]">
+                        <span>自動グラデ</span>
+                        <input type="checkbox" id="toggle-auto-gradient" class="w-4 h-4 rounded accent-[#5865F2] cursor-pointer">
+                    </label>
+                    <button id="btn-apply-gradient" class="px-2.5 py-1 bg-[#383a40] hover:bg-[#404249] text-[#dbdee1] text-[11px] font-bold rounded-lg border border-[#4e5058] transition">
+                        色を整える
+                    </button>
+                </div>
+            </div>
+
+            <!-- アイテムサイズ指定：幅 m(px) × 高さ n(px) -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#3f4147]">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-xs font-bold text-[#b5bac1] shrink-0">サイズ</span>
+                    <div class="flex items-center gap-1.5">
+                        <label for="input-item-w" class="text-[11px] text-[#949ba4]">幅</label>
+                        <input type="number" id="input-item-w" min="32" max="240" value="80" step="2" inputmode="numeric" class="w-16 bg-[#1e1f22] text-white text-xs font-bold text-center px-1.5 py-1 rounded-md border border-[#3f4147] focus:outline-none focus:border-[#5865F2]">
+                        <span class="text-[11px] text-[#949ba4]">px</span>
+                    </div>
+                    <span class="text-xs font-bold text-[#949ba4]">×</span>
+                    <div class="flex items-center gap-1.5">
+                        <label for="input-item-h" class="text-[11px] text-[#949ba4]">高さ</label>
+                        <input type="number" id="input-item-h" min="32" max="240" value="80" step="2" inputmode="numeric" class="w-16 bg-[#1e1f22] text-white text-xs font-bold text-center px-1.5 py-1 rounded-md border border-[#3f4147] focus:outline-none focus:border-[#5865F2]">
+                        <span class="text-[11px] text-[#949ba4]">px</span>
+                    </div>
+                </div>
+                <label for="toggle-square-lock" class="flex items-center gap-1.5 cursor-pointer select-none text-[11px] font-bold text-[#dbdee1]">
+                    <input type="checkbox" id="toggle-square-lock" checked class="w-4 h-4 rounded accent-[#5865F2] cursor-pointer">
+                    <span>正方形に連動</span>
+                </label>
+            </div>
+        </section>
+
+        <!-- Tier表エリア（ここが画像化される） -->
+        <div id="tier-capture-area" class="bg-[#1e1f22] rounded-xl overflow-hidden border border-[#3f4147] shadow-xl">
+            <div id="tier-list-container" class="flex flex-col divide-y divide-[#1e1f22]">
+                <!-- JavaScriptでTier行を生成 -->
+            </div>
+        </div>
+
+        <!-- 段を追加ボタン -->
+        <div class="flex justify-center">
+            <button id="btn-add-tier" class="w-full sm:w-auto px-5 py-2 bg-[#2b2d31] hover:bg-[#383a40] active:bg-[#404249] text-[#dbdee1] font-bold text-xs sm:text-sm rounded-xl border border-[#3f4147] transition flex items-center justify-center gap-1.5 shadow">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#23a55a]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                新しい段（Tier）を追加
+            </button>
+        </div>
+
+        <!-- アイテム一覧（未分類プール） -->
+        <section class="bg-[#2b2d31] border border-[#3f4147] rounded-xl p-3 sm:p-4 shadow-lg space-y-3">
+            <div class="flex items-center justify-between border-b border-[#3f4147] pb-2">
+                <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                    アイテム一覧（未分類）
+                    <span id="pool-count" class="bg-[#1e1f22] text-[#b5bac1] text-xs px-2 py-0.5 rounded-full border border-[#3f4147]">0</span>
+                </h2>
+                <span class="text-[11px] text-[#949ba4]">タップ選択 / ドラッグで配置</span>
+            </div>
+
+            <!-- テキスト・画像追加コントロール -->
+            <div class="flex flex-col sm:flex-row gap-2">
+                <div class="flex flex-1 gap-2">
+                    <input type="text" id="input-item-text" placeholder="テキストアイテムを入力..." class="flex-1 bg-[#1e1f22] text-white text-sm px-3 py-2 rounded-lg border border-[#3f4147] focus:outline-none focus:border-[#5865F2] placeholder-[#6d6f78]">
+                    <button id="btn-add-text" class="px-4 py-2 bg-[#23a55a] hover:bg-[#1a8244] active:bg-[#156b38] text-white text-sm font-bold rounded-lg shrink-0 transition">
+                        追加
+                    </button>
+                </div>
+                <label class="px-4 py-2 bg-[#5865F2] hover:bg-[#4752C4] active:bg-[#3c45a5] text-white text-sm font-bold rounded-lg cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition text-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    画像を追加
+                    <input type="file" id="input-item-images" accept="image/*" multiple class="hidden">
+                </label>
+            </div>
+
+            <!-- 未分類アイテム置き場 -->
+            <div id="item-pool" data-tier-id="pool" class="drop-zone min-h-[100px] bg-[#1e1f22] border-2 border-dashed border-[#3f4147] rounded-xl p-2 flex flex-wrap gap-2 content-start transition-colors">
+                <!-- アイテムがここに入る -->
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 段（Tier）編集モーダル -->
+    <div id="modal-tier-edit" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-[#2b2d31] border border-[#3f4147] rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl modal-animate">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-white">段（Tier）の設定</h3>
+                <button id="btn-close-tier-modal" class="text-[#949ba4] hover:text-white p-1">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- ラベル名 -->
+            <div class="space-y-1">
+                <label class="text-xs font-bold text-[#b5bac1]">ラベル名</label>
+                <input type="text" id="edit-tier-label" maxlength="12" class="w-full bg-[#1e1f22] text-white font-bold px-3 py-2.5 rounded-lg border border-[#3f4147] focus:outline-none focus:border-[#5865F2]">
+            </div>
+
+            <!-- 背景色 -->
+            <div class="space-y-2">
+                <label class="text-xs font-bold text-[#b5bac1]">背景カラー</label>
+                <div id="color-presets" class="grid grid-cols-6 gap-2">
+                    <!-- カラープリセットをJSで生成 -->
+                </div>
+                <div class="flex items-center gap-2 pt-1">
+                    <span class="text-xs text-[#949ba4]">カスタム色:</span>
+                    <input type="color" id="edit-tier-color" class="h-8 w-14 rounded cursor-pointer bg-transparent border-0">
+                </div>
+            </div>
+
+            <button id="btn-save-tier-edit" class="w-full py-2.5 bg-[#5865F2] hover:bg-[#4752C4] text-white font-bold rounded-xl shadow transition">
+                変更を保存
+            </button>
+        </div>
+    </div>
+
+    <!-- リセット確認モーダル -->
+    <div id="modal-reset" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-[#2b2d31] border border-[#3f4147] rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl modal-animate">
+            <h3 class="text-base font-bold text-white">リセット方法を選択</h3>
+            <p class="text-xs text-[#949ba4]">現在の配置やアイテムをリセットしますか？</p>
+            <div class="space-y-2">
+                <button id="btn-reset-to-pool" class="w-full py-2.5 bg-[#f0b232] hover:bg-[#d99f26] text-gray-900 text-sm font-bold rounded-xl transition">
+                    すべてのアイテムを未分類に戻す
+                </button>
+                <button id="btn-reset-all" class="w-full py-2.5 bg-[#da373c] hover:bg-[#b82d31] text-white text-sm font-bold rounded-xl transition">
+                    アイテムをすべて削除する
+                </button>
+                <button id="btn-cancel-reset" class="w-full py-2 bg-[#383a40] hover:bg-[#404249] text-[#dbdee1] text-sm font-bold rounded-xl transition">
+                    キャンセル
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 画像プレビュー / 保存モーダル（Discord共有・スマホ長押し保存対応） -->
+    <div id="modal-image-preview" class="hidden fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-[#2b2d31] border border-[#3f4147] rounded-2xl w-full max-w-2xl p-4 sm:p-5 space-y-3 shadow-2xl modal-animate max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-white">画像を保存（Discord共有用PNG）</h3>
+                <button id="btn-close-preview" class="text-[#949ba4] hover:text-white p-1">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <p class="text-xs text-[#949ba4]">
+                下のボタンでダウンロードするか、画像を<strong>長押しして保存</strong>してDiscordに貼り付けできます。
+            </p>
+            <div class="overflow-auto flex-1 bg-[#1e1f22] rounded-xl p-2 flex items-center justify-center border border-[#3f4147]">
+                <img id="preview-img" src="" alt="Tier表プレビュー" class="max-w-full h-auto rounded">
+            </div>
+            <a id="btn-download-img" download="tier-list.png" class="w-full py-2.5 bg-[#5865F2] hover:bg-[#4752C4] text-white text-center text-sm font-bold rounded-xl shadow transition block">
+                PNGとしてダウンロード
+            </a>
+        </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-[#1e1f22] border border-[#5865F2] text-white text-xs font-bold px-4 py-2 rounded-full shadow-2xl">
+        通知メッセージ
+    </div>
+
+    <script>
+        /**
+         * カラープリセット（段編集モーダル用）
+         */
+        const COLOR_PRESETS = [
+            '#ff7f7f', '#ffbf7f', '#ffdf7f', '#ffff7f', '#bfff7f', '#7fff7f',
+            '#7fffff', '#7fbfff', '#7f7fff', '#bf7fff', '#ff7fff', '#9ca3af',
+        ];
+
+        /**
+         * アプリケーションの状態管理
+         */
+        const state = {
+            tiers: [
+                { id: 'tier-s', label: 'S', color: '#ff7f7f' },
+                { id: 'tier-a', label: 'A', color: '#ffbf7f' },
+                { id: 'tier-b', label: 'B', color: '#ffff7f' },
+                { id: 'tier-c', label: 'C', color: '#7fff7f' },
+                { id: 'tier-d', label: 'D', color: '#7fbfff' },
+            ],
+            items: [
+                { id: 'item-1', type: 'text', content: 'サンプル1', tierId: 'pool' },
+                { id: 'item-2', type: 'text', content: 'サンプル2', tierId: 'pool' },
+                { id: 'item-3', type: 'text', content: 'サンプル3', tierId: 'pool' },
+            ],
+            selectedItemId: null,
+            tierMoveMode: false,
+            autoGradient: false,
+            itemWidth: 80,
+            itemHeight: 80,
+            editingTierId: null,
+        };
+
+        // アイテムドラッグ用の状態
+        let itemDrag = {
+            active: false,
+            itemId: null,
+            startX: 0,
+            startY: 0,
+            ghostEl: null,
+            moved: false,
+        };
+
+        // 段（Tier）ドラッグ用の状態
+        let tierDrag = {
+            active: false,
+            fromIndex: -1,
+            ghostEl: null,
+            targetIndex: -1,
+            insertAfter: false,
+        };
+
+        const uid = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.remove('hidden');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => toast.classList.add('hidden'), 2000);
+        }
+
+        /**
+         * 自動グラデーション色計算（赤 → 橙 → 黄 → 緑 → 水色 → 青 → 紫）
+         */
+        function hslToHex(h, s, l) {
+            s /= 100;
+            l /= 100;
+            const k = (n) => (n + h / 30) % 12;
+            const a = s * Math.min(l, 1 - l);
+            const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+            const toHex = (x) => Math.round(255 * x).toString(16).padStart(2, '0');
+            return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
+        }
+
+        function applyAutoGradient(force = false) {
+            if (!force && !state.autoGradient) return;
+            const count = state.tiers.length;
+            if (count === 0) return;
+
+            state.tiers.forEach((tier, idx) => {
+                // 0度（赤）〜275度（紫）まで均等に滑らかに割り当て
+                const hue = count === 1 ? 0 : Math.round((idx / (count - 1)) * 275);
+                tier.color = hslToHex(hue, 92, 74);
+            });
+        }
+
+        /**
+         * レンダリング処理
+         */
+        function render() {
+            const container = document.getElementById('tier-list-container');
+            container.innerHTML = '';
+
+            state.tiers.forEach((tier, index) => {
+                const row = document.createElement('div');
+                row.className = 'tier-row tier-row-min-h relative flex bg-[#2b2d31] transition-colors';
+                row.dataset.tierIndex = index;
+                row.dataset.tierId = tier.id;
+
+                // 段の移動モード時のドラッグハンドル（☰）
+                if (state.tierMoveMode) {
+                    const handle = document.createElement('div');
+                    handle.className = 'tier-drag-handle exclude-capture w-9 sm:w-10 shrink-0 bg-[#1e1f22] hover:bg-[#383a40] text-[#b5bac1] flex items-center justify-center cursor-grab active:cursor-grabbing border-r border-[#1e1f22] text-lg font-bold select-none';
+                    handle.textContent = '☰';
+                    handle.title = '上下にドラッグして並び替え';
+                    handle.addEventListener('pointerdown', (e) => onTierHandlePointerDown(e, index, row));
+                    row.appendChild(handle);
+                }
+
+                // ラベル部分（タップで編集 / 選択中は移動）
+                const labelBtn = document.createElement('button');
+                labelBtn.type = 'button';
+                labelBtn.className = 'tier-label w-[68px] sm:w-[88px] shrink-0 flex items-center justify-center p-1 text-center font-black text-gray-900 text-sm sm:text-lg leading-tight break-all cursor-pointer transition active:brightness-90 border-r border-[#1e1f22]';
+                labelBtn.style.backgroundColor = tier.color;
+                labelBtn.textContent = tier.label;
+                labelBtn.title = state.tierMoveMode ? 'ドラッグして段を移動' : 'タップして名前・色を編集';
+
+                if (state.tierMoveMode) {
+                    labelBtn.style.touchAction = 'none';
+                    labelBtn.addEventListener('pointerdown', (e) => onTierHandlePointerDown(e, index, row));
+                } else {
+                    labelBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        if (state.selectedItemId) {
+                            moveItemToTier(state.selectedItemId, tier.id);
+                        } else {
+                            openTierEditModal(tier.id);
+                        }
+                    });
+                }
+
+                // アイテム配置エリア
+                const zone = document.createElement('div');
+                zone.className = 'drop-zone flex-1 flex flex-wrap gap-1.5 sm:gap-2 p-1.5 sm:p-2 pr-7 content-start items-center transition-colors cursor-pointer';
+                zone.dataset.tierId = tier.id;
+
+                zone.addEventListener('click', () => {
+                    if (!state.tierMoveMode && state.selectedItemId) {
+                        moveItemToTier(state.selectedItemId, tier.id);
+                    }
+                });
+
+                const tierItems = state.items.filter(item => item.tierId === tier.id);
+                tierItems.forEach(item => {
+                    zone.appendChild(createItemElement(item));
+                });
+
+                // 段（Tier）右上の常時表示 × 削除ボタン
+                const tierDelBtn = document.createElement('button');
+                tierDelBtn.type = 'button';
+                tierDelBtn.className = 'delete-badge exclude-capture';
+                tierDelBtn.textContent = '×';
+                tierDelBtn.title = 'この段を削除';
+                tierDelBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    deleteTier(tier.id);
+                });
+
+                row.appendChild(labelBtn);
+                row.appendChild(zone);
+                row.appendChild(tierDelBtn);
+                container.appendChild(row);
+            });
+
+            // 未分類プールのレンダリング
+            const poolEl = document.getElementById('item-pool');
+            poolEl.innerHTML = '';
+            const poolItems = state.items.filter(item => item.tierId === 'pool');
+            document.getElementById('pool-count').textContent = poolItems.length;
+
+            if (poolItems.length === 0) {
+                const hint = document.createElement('div');
+                hint.className = 'w-full text-center text-[#80848e] text-xs py-6 pointer-events-none';
+                hint.textContent = '上のボタンからテキストや画像を追加してください';
+                poolEl.appendChild(hint);
+            } else {
+                poolItems.forEach(item => {
+                    poolEl.appendChild(createItemElement(item));
+                });
+            }
+
+            // 選択バーの表示更新
+            const selBar = document.getElementById('selection-bar');
+            if (state.selectedItemId && !state.tierMoveMode) {
+                selBar.classList.remove('hidden');
+            } else {
+                selBar.classList.add('hidden');
+            }
+
+            // 段の移動モードボタンの見た目更新
+            const moveBtn = document.getElementById('btn-tier-move-mode');
+            if (state.tierMoveMode) {
+                moveBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center gap-1.5 bg-[#5865F2] text-white border-[#808aff] shadow';
+                moveBtn.innerHTML = '<span class="text-sm leading-none">☰</span><span>段の移動モード: ON</span>';
+            } else {
+                moveBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center gap-1.5 bg-[#383a40] hover:bg-[#404249] text-[#dbdee1] border-[#4e5058]';
+                moveBtn.innerHTML = '<span class="text-sm leading-none">☰</span><span>段の移動モード: OFF</span>';
+            }
+
+            // 自動グラデスイッチ同期
+            document.getElementById('toggle-auto-gradient').checked = state.autoGradient;
+        }
+
+        /**
+         * アイテムDOM要素の生成（常時×ボタン付き）
+         */
+        function createItemElement(item) {
+            const el = document.createElement('div');
+            el.className = 'tier-item relative rounded-lg overflow-hidden bg-[#1e1f22] border border-[#4e5058] flex items-center justify-center shadow cursor-grab active:cursor-grabbing transition-transform';
+            el.dataset.itemId = item.id;
+
+            if (state.selectedItemId === item.id) {
+                el.classList.add('item-selected');
+            }
+
+            if (item.type === 'image') {
+                const img = document.createElement('img');
+                img.src = item.content;
+                img.className = 'w-full h-full object-cover pointer-events-none';
+                img.draggable = false;
+                el.appendChild(img);
+            } else {
+                el.classList.add('bg-gradient-to-br', 'from-[#383a40]', 'to-[#2b2d31]', 'p-1');
+                const span = document.createElement('span');
+                span.className = 'text-item-content font-bold text-white text-center pointer-events-none';
+                span.textContent = item.content;
+                el.appendChild(span);
+            }
+
+            // アイテム右上の常時表示 × 削除ボタン
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'delete-badge exclude-capture';
+            delBtn.textContent = '×';
+            delBtn.title = 'このアイテムを削除';
+            delBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+            delBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                state.items = state.items.filter(i => i.id !== item.id);
+                if (state.selectedItemId === item.id) state.selectedItemId = null;
+                showToast('アイテムを削除しました');
+                render();
+            });
+            el.appendChild(delBtn);
+
+            // アイテムのドラッグ＆タップ操作
+            el.addEventListener('pointerdown', (e) => {
+                if (state.tierMoveMode) return;
+                onItemPointerDown(e, item.id, el);
+            });
+
+            return el;
+        }
+
+        /**
+         * 段（Tier）削除処理
+         */
+        function deleteTier(tierId) {
+            if (state.tiers.length <= 1) {
+                showToast('最低1つの段が必要です');
+                return;
+            }
+            state.items.forEach(item => {
+                if (item.tierId === tierId) item.tierId = 'pool';
+            });
+            state.tiers = state.tiers.filter(t => t.id !== tierId);
+            applyAutoGradient();
+            showToast('段を削除しました（中身は未分類へ移動）');
+            render();
+        }
+
+        /**
+         * 段（Tier）ドラッグ並び替え処理（Pointer Events）
+         */
+        function onTierHandlePointerDown(e, fromIndex, rowEl) {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+
+            const rect = rowEl.getBoundingClientRect();
+            const ghost = rowEl.cloneNode(true);
+            ghost.classList.add('tier-drag-ghost');
+            ghost.style.width = `${rect.width}px`;
+            ghost.style.left = `${rect.left}px`;
+            ghost.style.top = `${e.clientY - rect.height / 2}px`;
+            document.body.appendChild(ghost);
+
+            rowEl.style.opacity = '0.3';
+
+            tierDrag = {
+                active: true,
+                fromIndex,
+                ghostEl: ghost,
+                targetIndex: fromIndex,
+                insertAfter: false,
+            };
+
+            const handleMove = (moveEvent) => {
+                if (!tierDrag.active) return;
+                tierDrag.ghostEl.style.top = `${moveEvent.clientY - rect.height / 2}px`;
+
+                // インジケーターをクリア
+                const rows = Array.from(document.querySelectorAll('.tier-row'));
+                rows.forEach(r => r.classList.remove('tier-drop-before', 'tier-drop-after'));
+
+                let found = false;
+                for (let i = 0; i < rows.length; i++) {
+                    const rRect = rows[i].getBoundingClientRect();
+                    if (moveEvent.clientY >= rRect.top && moveEvent.clientY <= rRect.bottom) {
+                        const mid = rRect.top + rRect.height / 2;
+                        const isAfter = moveEvent.clientY > mid;
+                        tierDrag.targetIndex = i;
+                        tierDrag.insertAfter = isAfter;
+                        rows[i].classList.add(isAfter ? 'tier-drop-after' : 'tier-drop-before');
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found && rows.length > 0) {
+                    const firstRect = rows[0].getBoundingClientRect();
+                    if (moveEvent.clientY < firstRect.top) {
+                        tierDrag.targetIndex = 0;
+                        tierDrag.insertAfter = false;
+                        rows[0].classList.add('tier-drop-before');
+                    } else {
+                        tierDrag.targetIndex = rows.length - 1;
+                        tierDrag.insertAfter = true;
+                        rows[rows.length - 1].classList.add('tier-drop-after');
+                    }
+                }
+            };
+
+            const handleUp = () => {
+                window.removeEventListener('pointermove', handleMove);
+                window.removeEventListener('pointerup', handleUp);
+                window.removeEventListener('pointercancel', handleUp);
+
+                document.querySelectorAll('.tier-row').forEach(r => {
+                    r.classList.remove('tier-drop-before', 'tier-drop-after');
+                });
+
+                if (tierDrag.ghostEl) tierDrag.ghostEl.remove();
+                rowEl.style.opacity = '1';
+
+                let toIndex = tierDrag.targetIndex + (tierDrag.insertAfter ? 1 : 0);
+                if (tierDrag.fromIndex < toIndex) toIndex--;
+
+                if (toIndex !== tierDrag.fromIndex && toIndex >= 0 && toIndex < state.tiers.length) {
+                    const [movedTier] = state.tiers.splice(tierDrag.fromIndex, 1);
+                    state.tiers.splice(toIndex, 0, movedTier);
+                    applyAutoGradient();
+                    showToast('段の順番を入れ替えました');
+                }
+
+                tierDrag.active = false;
+                render();
+            };
+
+            window.addEventListener('pointermove', handleMove, { passive: true });
+            window.addEventListener('pointerup', handleUp);
+            window.addEventListener('pointercancel', handleUp);
+        }
+
+        /**
+         * アイテムドラッグ＆タップ処理（Pointer Events）
+         */
+        function onItemPointerDown(e, itemId, el) {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            e.stopPropagation();
+
+            itemDrag.active = true;
+            itemDrag.itemId = itemId;
+            itemDrag.startX = e.clientX;
+            itemDrag.startY = e.clientY;
+            itemDrag.moved = false;
+
+            const handleMove = (moveEvent) => {
+                if (!itemDrag.active) return;
+                const dx = moveEvent.clientX - itemDrag.startX;
+                const dy = moveEvent.clientY - itemDrag.startY;
+
+                if (!itemDrag.moved && Math.hypot(dx, dy) > 6) {
+                    itemDrag.moved = true;
+                    state.selectedItemId = null;
+                    document.getElementById('selection-bar').classList.add('hidden');
+
+                    const ghost = el.cloneNode(true);
+                    ghost.classList.add('drag-ghost');
+                    ghost.classList.remove('item-selected');
+                    document.body.appendChild(ghost);
+                    itemDrag.ghostEl = ghost;
+                    el.style.opacity = '0.35';
+                }
+
+                if (itemDrag.moved && itemDrag.ghostEl) {
+                    itemDrag.ghostEl.style.left = `${moveEvent.clientX}px`;
+                    itemDrag.ghostEl.style.top = `${moveEvent.clientY}px`;
+
+                    clearDropHighlights();
+                    const targetZone = findDropZoneAt(moveEvent.clientX, moveEvent.clientY);
+                    if (targetZone) targetZone.classList.add('drop-target-active');
+                }
+            };
+
+            const handleUp = (upEvent) => {
+                window.removeEventListener('pointermove', handleMove);
+                window.removeEventListener('pointerup', handleUp);
+                window.removeEventListener('pointercancel', handleUp);
+
+                clearDropHighlights();
+                if (itemDrag.ghostEl) {
+                    itemDrag.ghostEl.remove();
+                    itemDrag.ghostEl = null;
+                }
+                el.style.opacity = '1';
+
+                if (itemDrag.moved) {
+                    const targetZone = findDropZoneAt(upEvent.clientX, upEvent.clientY);
+                    if (targetZone) {
+                        moveItemToTier(itemId, targetZone.dataset.tierId);
+                    } else {
+                        render();
+                    }
+                } else {
+                    state.selectedItemId = state.selectedItemId === itemId ? null : itemId;
+                    render();
+                }
+
+                itemDrag.active = false;
+                itemDrag.itemId = null;
+                itemDrag.moved = false;
+            };
+
+            window.addEventListener('pointermove', handleMove, { passive: true });
+            window.addEventListener('pointerup', handleUp);
+            window.addEventListener('pointercancel', handleUp);
+        }
+
+        function findDropZoneAt(x, y) {
+            const elements = document.elementsFromPoint(x, y);
+            return elements.find(el => el.classList && el.classList.contains('drop-zone')) || null;
+        }
+
+        function clearDropHighlights() {
+            document.querySelectorAll('.drop-target-active').forEach(el => {
+                el.classList.remove('drop-target-active');
+            });
+        }
+
+        /**
+         * アイテムを別の段に移動する
+         */
+        function moveItemToTier(itemId, targetTierId) {
+            const item = state.items.find(i => i.id === itemId);
+            if (item) {
+                item.tierId = targetTierId;
+            }
+            state.selectedItemId = null;
+            render();
+        }
+
+        /**
+         * 段編集モーダルを開く / 閉じる
+         */
+        function openTierEditModal(tierId) {
+            const tier = state.tiers.find(t => t.id === tierId);
+            if (!tier) return;
+            state.editingTierId = tierId;
+            document.getElementById('edit-tier-label').value = tier.label;
+            document.getElementById('edit-tier-color').value = tier.color;
+
+            const presetsContainer = document.getElementById('color-presets');
+            presetsContainer.innerHTML = '';
+            COLOR_PRESETS.forEach(color => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'w-full h-8 rounded-lg border border-black/30 cursor-pointer transition hover:scale-105';
+                btn.style.backgroundColor = color;
+                btn.addEventListener('click', () => {
+                    document.getElementById('edit-tier-color').value = color;
+                });
+                presetsContainer.appendChild(btn);
+            });
+
+            document.getElementById('modal-tier-edit').classList.remove('hidden');
+        }
+
+        function closeTierEditModal() {
+            document.getElementById('modal-tier-edit').classList.add('hidden');
+            state.editingTierId = null;
+        }
+
+        // 段の移動モード切替
+        document.getElementById('btn-tier-move-mode').addEventListener('click', () => {
+            state.tierMoveMode = !state.tierMoveMode;
+            state.selectedItemId = null;
+            render();
+        });
+
+        // 自動グラデーション切替
+        document.getElementById('toggle-auto-gradient').addEventListener('change', (e) => {
+            state.autoGradient = e.target.checked;
+            if (state.autoGradient) {
+                applyAutoGradient(true);
+                showToast('自動グラデーションをONにしました');
+            }
+            render();
+        });
+
+        // アイテムサイズ指定（幅 m × 高さ n）
+        const inputItemW = document.getElementById('input-item-w');
+        const inputItemH = document.getElementById('input-item-h');
+        const toggleSquareLock = document.getElementById('toggle-square-lock');
+
+        function clampItemSize(val) {
+            const num = parseInt(val, 10);
+            if (isNaN(num)) return 80;
+            return Math.min(240, Math.max(32, num));
+        }
+
+        function updateItemSizeVars() {
+            document.documentElement.style.setProperty('--item-w', `${state.itemWidth}px`);
+            document.documentElement.style.setProperty('--item-h', `${state.itemHeight}px`);
+        }
+
+        inputItemW.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (isNaN(val) || val < 32 || val > 240) return;
+            state.itemWidth = val;
+            if (toggleSquareLock.checked) {
+                state.itemHeight = val;
+                inputItemH.value = val;
+            }
+            updateItemSizeVars();
+        });
+
+        inputItemW.addEventListener('change', (e) => {
+            const val = clampItemSize(e.target.value);
+            state.itemWidth = val;
+            e.target.value = val;
+            if (toggleSquareLock.checked) {
+                state.itemHeight = val;
+                inputItemH.value = val;
+            }
+            updateItemSizeVars();
+        });
+
+        inputItemH.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (isNaN(val) || val < 32 || val > 240) return;
+            state.itemHeight = val;
+            if (toggleSquareLock.checked) {
+                state.itemWidth = val;
+                inputItemW.value = val;
+            }
+            updateItemSizeVars();
+        });
+
+        inputItemH.addEventListener('change', (e) => {
+            const val = clampItemSize(e.target.value);
+            state.itemHeight = val;
+            e.target.value = val;
+            if (toggleSquareLock.checked) {
+                state.itemWidth = val;
+                inputItemW.value = val;
+            }
+            updateItemSizeVars();
+        });
+
+        toggleSquareLock.addEventListener('change', () => {
+            if (toggleSquareLock.checked) {
+                state.itemHeight = state.itemWidth;
+                inputItemH.value = state.itemWidth;
+                updateItemSizeVars();
+            }
+        });
+
+        // 今すぐグラデーション適用
+        document.getElementById('btn-apply-gradient').addEventListener('click', () => {
+            applyAutoGradient(true);
+            showToast('色をグラデーションに整えました');
+            render();
+        });
+
+        // プールタップで選択中アイテムを戻す
+        document.getElementById('item-pool').addEventListener('click', () => {
+            if (!state.tierMoveMode && state.selectedItemId) {
+                moveItemToTier(state.selectedItemId, 'pool');
+            }
+        });
+
+        // 選択解除
+        document.getElementById('btn-cancel-select').addEventListener('click', () => {
+            state.selectedItemId = null;
+            render();
+        });
+
+        // テキストアイテム追加
+        function addTextItem() {
+            const input = document.getElementById('input-item-text');
+            const text = input.value.trim();
+            if (!text) return;
+            state.items.push({ id: uid('item'), type: 'text', content: text, tierId: 'pool' });
+            input.value = '';
+            showToast(`「${text}」を追加しました`);
+            render();
+        }
+        document.getElementById('btn-add-text').addEventListener('click', addTextItem);
+        document.getElementById('input-item-text').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                addTextItem();
+            }
+        });
+
+        // 画像アイテム複数追加
+        document.getElementById('input-item-images').addEventListener('change', (e) => {
+            const files = Array.from(e.target.files || []);
+            if (files.length === 0) return;
+
+            let loadedCount = 0;
+            files.forEach(file => {
+                if (!file.type.startsWith('image/')) return;
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    state.items.push({
+                        id: uid('img'),
+                        type: 'image',
+                        content: event.target.result,
+                        tierId: 'pool',
+                    });
+                    loadedCount++;
+                    if (loadedCount === files.length) {
+                        showToast(`${loadedCount}枚の画像を追加しました`);
+                    }
+                    render();
+                };
+                reader.readAsDataURL(file);
+            });
+            e.target.value = '';
+        });
+
+        // 新しい段を追加
+        document.getElementById('btn-add-tier').addEventListener('click', () => {
+            const randomColor = COLOR_PRESETS[state.tiers.length % COLOR_PRESETS.length];
+            state.tiers.push({ id: uid('tier'), label: 'NEW', color: randomColor });
+            applyAutoGradient();
+            showToast('新しい段を追加しました');
+            render();
+        });
+
+        // 段編集モーダル操作
+        document.getElementById('btn-close-tier-modal').addEventListener('click', closeTierEditModal);
+        document.getElementById('btn-save-tier-edit').addEventListener('click', () => {
+            const tier = state.tiers.find(t => t.id === state.editingTierId);
+            if (!tier) return;
+            tier.label = document.getElementById('edit-tier-label').value.trim() || '?';
+            tier.color = document.getElementById('edit-tier-color').value;
+            closeTierEditModal();
+            render();
+        });
+
+        // リセットモーダル操作
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            document.getElementById('modal-reset').classList.remove('hidden');
+        });
+        document.getElementById('btn-cancel-reset').addEventListener('click', () => {
+            document.getElementById('modal-reset').classList.add('hidden');
+        });
+        document.getElementById('btn-reset-to-pool').addEventListener('click', () => {
+            state.items.forEach(item => item.tierId = 'pool');
+            state.selectedItemId = null;
+            document.getElementById('modal-reset').classList.add('hidden');
+            showToast('すべてのアイテムを未分類に戻しました');
+            render();
+        });
+        document.getElementById('btn-reset-all').addEventListener('click', () => {
+            state.items = [];
+            state.selectedItemId = null;
+            document.getElementById('modal-reset').classList.add('hidden');
+            showToast('すべてのアイテムを削除しました');
+            render();
+        });
+
+        // 画像として保存（×ボタンやドラッグハンドルを隠してクリーンに出力）
+        document.getElementById('btn-save').addEventListener('click', async () => {
+            const btn = document.getElementById('btn-save');
+            const originalHTML = btn.innerHTML;
+            btn.disabled = true;
+            btn.textContent = '作成中...';
+
+            const captureArea = document.getElementById('tier-capture-area');
+            const prevSelected = state.selectedItemId;
+            state.selectedItemId = null;
+            render();
+
+            captureArea.classList.add('capturing');
+
+            try {
+                const canvas = await html2canvas(captureArea, {
+                    backgroundColor: '#1e1f22',
+                    scale: 2,
+                    useCORS: true,
+                    logging: false,
+                });
+
+                const dataUrl = canvas.toDataURL('image/png');
+                document.getElementById('preview-img').src = dataUrl;
+                document.getElementById('btn-download-img').href = dataUrl;
+                document.getElementById('modal-image-preview').classList.remove('hidden');
+            } catch (err) {
+                console.error(err);
+                showToast('画像の生成に失敗しました');
+            } finally {
+                captureArea.classList.remove('capturing');
+                state.selectedItemId = prevSelected;
+                render();
+                btn.disabled = false;
+                btn.innerHTML = originalHTML;
+            }
+        });
+
+        document.getElementById('btn-close-preview').addEventListener('click', () => {
+            document.getElementById('modal-image-preview').classList.add('hidden');
+        });
+
+        // 初期レンダリング
+        render();
+    </script>
+</body>
+</html>
